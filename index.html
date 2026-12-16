@@ -288,6 +288,9 @@
   .bottom-nav-inner { max-width: 640px; margin-inline: auto; height: var(--nav-h); display: grid; grid-template-columns: repeat(5, 1fr); align-items: center; }
   .nav-item { background: none; border: none; font-family: inherit; color: var(--faint); display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10.5px; font-weight: 600; cursor: pointer; padding: 6px 0; }
   .nav-item i { font-size: 23px; }
+  .ico-svg { width: 22px; height: 22px; display: block; }
+  .nav-fab .ico-svg { width: 28px; height: 28px; }
+  .nav-item .ico-svg { width: 24px; height: 24px; }
   .nav-item.active { color: var(--accent); }
   .nav-fab { justify-self: center; width: 56px; height: 56px; border-radius: 18px; border: none; background: var(--pitch); color: var(--lime); font-size: 28px; display: flex; align-items: center; justify-content: center; cursor: pointer; margin-top: -26px; box-shadow: 0 8px 20px rgba(12,42,27,0.35); transition: transform 0.08s; }
   .nav-fab:active { transform: scale(0.93); }
@@ -354,7 +357,7 @@
       <span class="name">Card Reports</span>
     </div>
     <span class="topbar-spacer"></span>
-    <button class="topbar-btn" onclick="showScreen('settings')" aria-label="Settings"><i class="ti ti-settings"></i></button>
+    <button class="topbar-btn" onclick="showScreen('settings')" aria-label="Settings"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 0 0-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 0 0-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 0 0-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 0 0-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 0 0 1.066-2.573c-.94-1.543.826-3.31 2.37-2.37 1 .608 2.296.07 2.572-1.065z"/><circle cx="12" cy="12" r="3"/></svg></button>
   </div>
 </div>
 
@@ -840,11 +843,11 @@
 
 <nav class="bottom-nav">
   <div class="bottom-nav-inner">
-    <button class="nav-item" data-tab="home" onclick="showScreen('home')"><i class="ti ti-home"></i>Home</button>
-    <button class="nav-item" data-tab="match-history" onclick="showScreen('match-history')"><i class="ti ti-calendar-event"></i>Matches</button>
-    <button class="nav-fab" onclick="startAddCard()" aria-label="Log a card"><i class="ti ti-plus"></i></button>
-    <button class="nav-item" data-tab="search" onclick="showScreen('search')"><i class="ti ti-search"></i>Search</button>
-    <button class="nav-item" data-tab="settings" onclick="showScreen('settings')"><i class="ti ti-settings"></i>Settings</button>
+    <button class="nav-item" data-tab="home" onclick="showScreen('home')"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12H3l9-9 9 9h-2"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/><path d="M9 21v-6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v6"/></svg>Home</button>
+    <button class="nav-item" data-tab="match-history" onclick="showScreen('match-history')"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="16" rx="2"/><path d="M16 3v4M8 3v4M4 11h16M8 15h2v2H8z"/></svg>Matches</button>
+    <button class="nav-fab" onclick="startAddCard()" aria-label="Log a card"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button class="nav-item" data-tab="search" onclick="showScreen('search')"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M21 21l-6-6"/></svg>Search</button>
+    <button class="nav-item" data-tab="settings" onclick="showScreen('settings')"><svg class="ico-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 0 0-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 0 0-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 0 0-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 0 0-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 0 0 1.066-2.573c-.94-1.543.826-3.31 2.37-2.37 1 .608 2.296.07 2.572-1.065z"/><circle cx="12" cy="12" r="3"/></svg>Settings</button>
   </div>
 </nav>
 <div class="toast" id="toast"><i class="ti ti-circle-check-filled"></i><span id="toast-text"></span></div>
