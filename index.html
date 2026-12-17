@@ -2278,377 +2278,277 @@ const CARD_COLORS = {
   blue:   { r: 0.114, g: 0.306, b: 0.847, label: 'BLUE CARD REPORT',   sub: 'Concussion recognition report' },
 };
 
-async function buildYellowPdf(fields, match, settings) {
+// ---------- Minimal report PDF (shared by yellow / red / blue) ----------
+const REPORT_STYLE = {
+  yellow: { stripe: [0.949, 0.761, 0.0], word: 'Yellow card', sub: 'Player caution report \u00b7 Rugby Canada', prefix: 'YC' },
+  red:    { stripe: [0.831, 0.165, 0.165], word: 'Red card', sub: 'Send-off report \u00b7 Rugby Canada', prefix: 'RC' },
+  blue:   { stripe: [0.145, 0.388, 0.922], word: 'Blue card', sub: 'Suspected concussion \u00b7 Rugby Canada', prefix: 'BC' },
+};
+
+function pdfSafe(s) {
+  // Standard PDF fonts only cover WinAnsi; swap anything else for a close match or drop it.
+  return String(s == null ? '' : s)
+    .replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"')
+    .replace(/\u2212/g, '-').replace(/[\u2192]/g, '->')
+    .replace(/[^\x09\x0A\x0D\x20-\x7E\u00A0-\u00FF\u2013\u2014\u2022\u2026\u20AC]/g, '');
+}
+
+function longMatchDate(d) {
+  if (!d) return '';
+  const dt = new Date(d + 'T00:00:00');
+  if (isNaN(dt)) return d;
+  return dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function reportCode(type, match, seq) {
+  const ymd = (match && match.date ? match.date : new Date().toISOString().slice(0, 10)).replace(/-/g, '');
+  return `${REPORT_STYLE[type].prefix}-${ymd}-${String(seq || 1).padStart(2, '0')}`;
+}
+
+// Turn "9.20(e), 9.13; Other — details" into [{code, text}] using the law list.
+function lawRows(lawStr) {
+  const out = [];
+  String(lawStr || '').split(/;\s*/).forEach(part => {
+    if (!part) return;
+    if (/^Other\s*[—-]/.test(part)) { out.push({ code: 'Other', text: part.replace(/^Other\s*[—-]\s*/, '') }); return; }
+    part.split(/,\s*/).forEach(code => {
+      if (!code) return;
+      const item = LAW_ITEMS.find(l => l.code === code.trim());
+      out.push({ code: code.trim(), text: item ? item.text : '' });
+    });
+  });
+  return out;
+}
+
+async function buildMinimalReportPdf(type, match, settings, sections, opts) {
+  opts = opts || {};
   const { PDFDocument, StandardFonts, rgb } = PDFLib;
   const doc = await PDFDocument.create();
-  const page = doc.addPage([612, 792]); // US Letter
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  const { width, height } = page.getSize();
-  const margin = 48;
-  const colWidth = (width - margin * 2) / 2;
-  const c = CARD_COLORS.yellow;
-  const accent = rgb(c.r, c.g, c.b);
-  const gray = rgb(0.45, 0.45, 0.45);
-  const ink = rgb(0.1, 0.1, 0.1);
-  const line = rgb(0.87, 0.87, 0.87);
+  const st = REPORT_STYLE[type];
+  const W = 612, H = 792;
+  const L = 58, R = 48, CW = W - L - R;
+  const BOTTOM = 62;
+  const ink = rgb(0.1, 0.1, 0.1), gray = rgb(0.47, 0.47, 0.47), soft = rgb(0.4, 0.4, 0.4);
+  const rule = rgb(0.92, 0.92, 0.92), black = rgb(0.07, 0.07, 0.07);
+  const stripe = rgb(st.stripe[0], st.stripe[1], st.stripe[2]);
+  const code = opts.code || reportCode(type, match, 1);
+  const fixture = `${match.teamA || ''} v ${match.teamB || ''}`;
+  const matchLine = [match.competition, longMatchDate(match.date), match.time, match.venue].filter(Boolean).join('  \u00b7  ');
 
-  let y = height;
+  // Column positions for paired rows
+  const C1 = L, C2 = L + CW * 0.27, C3 = L + CW * 0.52, C4 = L + CW * 0.77;
+  const S = 9.5, LEAD = 12.5;
 
-  // Header band
-  page.drawRectangle({ x: 0, y: height - 84, width, height: 84, color: accent });
-  page.drawText(c.label, { x: margin, y: height - 42, size: 19, font: bold, color: rgb(1, 1, 1) });
-  page.drawText(c.sub, { x: margin, y: height - 62, size: 10.5, font, color: rgb(1, 1, 1) });
-  y = height - 84 - 26;
+  let page, y;
 
-  function wrap(text, size, maxWidth, useFont) {
-    const words = (text || '').split(/\s+/).filter(Boolean);
-    const lines = [];
-    let cur = '';
-    for (const w of words) {
-      const test = cur ? cur + ' ' + w : w;
-      if (useFont.widthOfTextAtSize(test, size) > maxWidth && cur) {
-        lines.push(cur);
-        cur = w;
-      } else {
-        cur = test;
-      }
-    }
-    if (cur) lines.push(cur);
-    return lines.length ? lines : [''];
+  function text(t, x, yy, size, f, color) {
+    const s = pdfSafe(t);
+    if (s) page.drawText(s, { x, y: yy, size, font: f || font, color: color || ink });
   }
-  function label(x, yy, text) {
-    page.drawText(String(text || '').toUpperCase(), { x, y: yy, size: 7.5, font: bold, color: gray });
+  function textRight(t, xr, yy, size, f, color) {
+    const s = pdfSafe(t);
+    text(s, xr - (f || font).widthOfTextAtSize(s, size), yy, size, f, color);
   }
-  function value(x, yy, text, size) {
-    page.drawText(String(text || '—'), { x, y: yy, size: size || 10.5, font, color: ink });
-  }
-  function sectionHeader(title) {
-    y -= 6;
-    page.drawText(title.toUpperCase(), { x: margin, y, size: 9.5, font: bold, color: accent });
-    y -= 8;
-    page.drawLine({ start: { x: margin, y }, end: { x: width - margin, y }, thickness: 0.75, color: line });
-    y -= 18;
-  }
-  function fieldGrid(pairs) {
-    const rowH = 32;
-    const startY = y;
-    pairs.forEach((p, i) => {
-      const col = i % 2, rowIdx = Math.floor(i / 2);
-      const x = margin + col * colWidth;
-      const yy = startY - rowIdx * rowH;
-      label(x, yy, p[0]);
-      value(x, yy - 13, p[1]);
+  function wrap(t, size, maxW, f) {
+    f = f || font;
+    const out = [];
+    pdfSafe(t).split('\n').forEach(para => {
+      const words = para.split(/\s+/).filter(Boolean);
+      let cur = '';
+      words.forEach(w => {
+        const test = cur ? cur + ' ' + w : w;
+        if (f.widthOfTextAtSize(test, size) > maxW && cur) { out.push(cur); cur = w; }
+        else cur = test;
+      });
+      out.push(cur);
     });
-    y = startY - Math.ceil(pairs.length / 2) * rowH - 4;
-  }
-  function wrappedBlock(text, size) {
-    const lines = wrap(text, size, width - margin * 2, font);
-    lines.forEach((ln, i) => value(margin, y - i * (size + 3.5), ln, size));
-    y -= lines.length * (size + 3.5) + 12;
+    return out.length ? out : [''];
   }
 
-  // Fixture meta
-  label(margin, y, 'Fixture');
-  value(margin, y - 13, `${match.teamA} v ${match.teamB}`, 12);
-  label(margin + colWidth, y, 'Date / time');
-  value(margin + colWidth, y - 13, `${match.date || ''}  ${match.time || ''}`);
-  y -= 32;
-  label(margin, y, 'Competition');
-  value(margin, y - 13, match.competition || '');
-  label(margin + colWidth, y, 'Official');
-  value(margin + colWidth, y - 13, `${settings.official || ''}  ·  ${settings.union || ''}  ·  ${settings.phone || ''}`, 9.5);
-  y -= 30;
+  function newPage(first) {
+    page = doc.addPage([W, H]);
+    page.drawRectangle({ x: 0, y: 0, width: 8, height: H, color: stripe });
+    if (first) {
+      y = H - 64;
+      text(st.word, L, y, 24, bold);
+      text('report', L + bold.widthOfTextAtSize(st.word + ' ', 24), y, 24, font);
+      text(st.sub, L, y - 17, 9.5, font, soft);
+      const meta = [code, settings.official ? 'Official: ' + settings.official : '', [settings.union, settings.phone].filter(Boolean).join('  \u00b7  ')].filter(Boolean);
+      meta.forEach((m, i) => textRight(m, W - R, H - 50 - i * 13, 8.5, font, soft));
+      y -= 50;
+      wrap(fixture, 15, CW, bold).forEach((ln, i) => { text(ln, L, y, 15, bold); y -= i ? 18 : 0; });
+      y -= 16;
+      if (matchLine) { text(matchLine, L, y, 9.5, font, soft); }
+      y -= 8;
+    } else {
+      y = H - 46;
+      text(st.word, L, y, 12, bold);
+      text('report \u2014 continued', L + bold.widthOfTextAtSize(st.word + ' ', 12), y, 12, font);
+      textRight(fixture, W - R, y, 8.5, font, soft);
+      y -= 8;
+    }
+  }
+  function ensure(need) { if (y - need < BOTTOM) newPage(false); }
 
-  sectionHeader('Player');
-  fieldGrid([
-    ['Player', fields.playerName],
-    ['Jersey #', fields.playerNumber],
-    ['Team', fields.playerTeam],
-    ['Union', fields.playerUnion],
-  ]);
+  function section(title) {
+    ensure(46);
+    y -= 22;
+    text(title.toUpperCase(), L, y, 8, bold, black);
+    y -= 6;
+    page.drawLine({ start: { x: L, y }, end: { x: W - R, y }, thickness: 1.2, color: black });
+  }
+  function rowRule() {
+    page.drawLine({ start: { x: L, y }, end: { x: W - R, y }, thickness: 0.6, color: rule });
+  }
+  function cell(lines, x, top, f, color, size) {
+    lines.forEach((ln, i) => text(ln, x, top - i * LEAD, size || S, f, color));
+  }
+  // value: string, or {v, strong} to bold it
+  function norm(v) { return (v && typeof v === 'object') ? v : { v, strong: false }; }
+  function shown(v) { const s = String(v == null ? '' : v).trim(); return s && s !== ' - ' && s !== '-' ? s : '\u2014'; }
 
-  sectionHeader('Incident');
-  fieldGrid([
-    ['Period', fields.period],
-    ['Elapsed time', fields.elapsed],
-    [`Score (${fields.playerTeam || 'player\u2019s team'} first)`, `${fields.scoreFor || ''} - ${fields.scoreAgainst || ''}`],
-    ['Proximity (m)', fields.proximity],
-  ]);
-  label(margin, y, 'Law');
-  y -= 13;
-  wrappedBlock(fields.law, 9.5);
-
-  sectionHeader('Assessment');
-  fieldGrid([
-    ['Warning — player', fields.warnPlayer],
-    ['Warning — team', fields.warnTeam],
-    ['Head / neck contact', fields.headContact],
-    ['Degree of danger', fields.danger],
-    ['Mitigation reason', fields.mitigationReason],
-    ['Mitigation applied', fields.mitigationApplied],
-  ]);
-
-  sectionHeader('Incident description');
-  const narrativeText = (fields.location ? fields.location + ' — ' : '') + fields.narrative;
-  wrappedBlock(narrativeText, 10);
-
-  sectionHeader('Submission');
-  fieldGrid([
-    ['Timing', fields.timing],
-    ['Video available', fields.video],
-  ]);
-  if (fields.video === 'Yes' && fields.videoLink) {
-    label(margin, y, 'Video link');
-    value(margin, y - 13, fields.videoLink, 9.5);
-    y -= 26;
+  function pair(a, b) {
+    const av = norm(a[1]), bv = b ? norm(b[1]) : null;
+    const la = wrap(a[0], S, C2 - C1 - 10), va = wrap(shown(av.v), S, C3 - C2 - 14, av.strong ? bold : font);
+    const lb = b ? wrap(b[0], S, C4 - C3 - 10) : [], vb = b ? wrap(shown(bv.v), S, W - R - C4, bv.strong ? bold : font) : [];
+    const n = Math.max(la.length, va.length, lb.length, vb.length);
+    const h = n * LEAD + 9;
+    ensure(h);
+    const top = y - 15;
+    cell(la, C1, top, font, gray); cell(va, C2, top, av.strong ? bold : font);
+    if (b) { cell(lb, C3, top, font, gray); cell(vb, C4, top, bv.strong ? bold : font); }
+    y -= h; rowRule();
+  }
+  function full(labelText, value, opt) {
+    opt = opt || {};
+    const v = norm(value);
+    const lf = opt.labelBold ? bold : font, lc = opt.labelBold ? ink : gray;
+    const la = wrap(labelText, S, C2 - C1 - 10, lf);
+    const va = wrap(shown(v.v), opt.size || S, W - R - C2, v.strong ? bold : font);
+    const lead = opt.size ? opt.size + 4 : LEAD;
+    const n = Math.max(la.length * LEAD, va.length * lead);
+    const h = n + 9;
+    ensure(h);
+    const top = y - 15;
+    cell(la, C1, top, lf, lc);
+    va.forEach((ln, i) => text(ln, C2, top - i * lead, opt.size || S, v.strong ? bold : font));
+    y -= h; rowRule();
+  }
+  function paragraph(t) {
+    const lines = wrap(shown(t), 10.5, CW);
+    y -= 6;
+    lines.forEach(ln => { ensure(16); text(ln, L, y - 15, 10.5); y -= 15.5; });
+    y -= 4;
   }
 
-  page.drawText(`Generated ${new Date().toLocaleString()}`, { x: margin, y: 28, size: 7.5, font, color: gray });
+  newPage(true);
+  sections.forEach(sec => {
+    section(sec.title);
+    (sec.rows || []).forEach(r => {
+      if (r.pair) pair(r.pair[0], r.pair[1]);
+      else if (r.full) full(r.full[0], r.full[1], r.opt);
+      else if (r.law) {
+        const rows = lawRows(r.law);
+        if (!rows.length) full('Law', '\u2014');
+        rows.forEach(l => full(l.code, l.text || '\u2014', { labelBold: true }));
+      } else if (r.para != null) paragraph(r.para);
+    });
+  });
 
+  const pages = doc.getPages();
+  const stamp = `Card Reports  \u00b7  Generated ${new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+  pages.forEach((p, i) => {
+    page = p;
+    text(stamp, L, 30, 7.5, font, gray);
+    textRight(`${code}  \u00b7  Page ${i + 1} of ${pages.length}`, W - R, 30, 7.5, font, gray);
+  });
   return doc.save();
 }
 
-async function buildRedPdf(fields, match, settings, role) {
-  const { PDFDocument, StandardFonts, rgb } = PDFLib;
-  const doc = await PDFDocument.create();
-  let page = doc.addPage([612, 792]);
-  const font = await doc.embedFont(StandardFonts.Helvetica);
-  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  const { width, height } = page.getSize();
-  const margin = 48;
-  const colWidth = (width - margin * 2) / 2;
-  const c = CARD_COLORS.red;
-  const accent = rgb(c.r, c.g, c.b);
-  const gray = rgb(0.45, 0.45, 0.45);
-  const ink = rgb(0.1, 0.1, 0.1);
-  const line = rgb(0.87, 0.87, 0.87);
+// Turn [[label, value], ...] into paired rows.
+function pairs(list) {
+  const out = [];
+  const items = list.filter(Boolean);
+  for (let i = 0; i < items.length; i += 2) out.push({ pair: [items[i], items[i + 1]] });
+  return out;
+}
+const strongYes = v => ({ v, strong: String(v || '').startsWith('Yes') });
+const scoreText = (a, b) => (a || b) ? `${a || '0'} \u2013 ${b || '0'}` : '';
+const narrativeOf = f => [f.location, f.narrative].filter(Boolean).join(' \u2014 ');
+const videoRows = f => (f.video === 'Yes' && f.videoLink) ? [{ full: ['Video link', f.videoLink] }] : [];
+const timingRows = f => (f.timing === 'After 48hrs' && f.timingReason) ? [{ full: ['Reason for late report', f.timingReason] }] : [];
+
+async function buildYellowPdf(fields, match, settings, opts) {
+  const f = fields, team = f.playerTeam || 'player\u2019s team';
+  return buildMinimalReportPdf('yellow', match, settings, [
+    { title: 'Player', rows: [
+      { full: ['Name', { v: [f.playerName, f.playerNumber ? '#' + f.playerNumber : ''].filter(Boolean).join('   '), strong: true }] },
+      ...pairs([['Team', f.playerTeam], ['Union', f.playerUnion]]) ] },
+    { title: 'Incident', rows: [
+      ...pairs([['Period', f.period], ['Elapsed time', f.elapsed], [`Score (${team} first)`, scoreText(f.scoreFor, f.scoreAgainst)], ['Proximity (m)', f.proximity]]) ] },
+    { title: 'Law infringed', rows: [{ law: f.law }] },
+    { title: 'Assessment', rows: pairs([
+      ['Warning \u2014 player', f.warnPlayer], ['Warning \u2014 team', f.warnTeam],
+      ['Head / neck contact', strongYes(f.headContact)], ['Degree of danger', f.danger],
+      ['Mitigation reason', f.mitigationReason], ['Mitigation applied', f.mitigationApplied]]) },
+    { title: 'Incident description', rows: [{ para: narrativeOf(f) }] },
+    { title: 'Submission', rows: [...pairs([['Timing', f.timing], ['Video available', f.video]]), ...timingRows(f), ...videoRows(f)] },
+  ], opts);
+}
+
+async function buildRedPdf(fields, match, settings, role, opts) {
+  const f = fields, team = f.playerTeam || 'player\u2019s team';
   const isReferee = role !== 'ar';
-
-  let y = height;
-
-  function newPageIfNeeded(need) {
-    if (y - need < 50) {
-      page = doc.addPage([612, 792]);
-      y = height - 40;
-    }
-  }
-  function drawHeader() {
-    page.drawRectangle({ x: 0, y: height - 84, width, height: 84, color: accent });
-    page.drawText(c.label, { x: margin, y: height - 42, size: 19, font: bold, color: rgb(1, 1, 1) });
-    page.drawText(isReferee ? "Referee's report" : "Assistant referee's report", { x: margin, y: height - 62, size: 10.5, font, color: rgb(1, 1, 1) });
-  }
-  drawHeader();
-  y = height - 84 - 26;
-
-  function wrap(text, size, maxWidth, useFont) {
-    const words = (text || '').split(/\s+/).filter(Boolean);
-    const lines = [];
-    let cur = '';
-    for (const w of words) {
-      const test = cur ? cur + ' ' + w : w;
-      if (useFont.widthOfTextAtSize(test, size) > maxWidth && cur) { lines.push(cur); cur = w; }
-      else cur = test;
-    }
-    if (cur) lines.push(cur);
-    return lines.length ? lines : [''];
-  }
-  function label(x, yy, text) { page.drawText(String(text || '').toUpperCase(), { x, y: yy, size: 7.5, font: bold, color: gray }); }
-  function value(x, yy, text, size) { page.drawText(String(text || '—'), { x, y: yy, size: size || 10.5, font, color: ink }); }
-  function sectionHeader(title) {
-    newPageIfNeeded(50);
-    y -= 6;
-    page.drawText(title.toUpperCase(), { x: margin, y, size: 9.5, font: bold, color: accent });
-    y -= 8;
-    page.drawLine({ start: { x: margin, y }, end: { x: width - margin, y }, thickness: 0.75, color: line });
-    y -= 18;
-  }
-  function fieldGrid(pairs) {
-    newPageIfNeeded(Math.ceil(pairs.length / 2) * 32);
-    const rowH = 32;
-    const startY = y;
-    pairs.forEach((p, i) => {
-      const col = i % 2, rowIdx = Math.floor(i / 2);
-      const x = margin + col * colWidth;
-      const yy = startY - rowIdx * rowH;
-      label(x, yy, p[0]);
-      value(x, yy - 13, p[1]);
-    });
-    y = startY - Math.ceil(pairs.length / 2) * rowH - 4;
-  }
-  function wrappedBlock(text, size) {
-    const lines = wrap(text, size, width - margin * 2, font);
-    newPageIfNeeded(lines.length * (size + 3.5) + 12);
-    lines.forEach((ln, i) => value(margin, y - i * (size + 3.5), ln, size));
-    y -= lines.length * (size + 3.5) + 12;
-  }
-
-  label(margin, y, 'Fixture'); value(margin, y - 13, `${match.teamA} v ${match.teamB}`, 12);
-  label(margin + colWidth, y, 'Date / venue'); value(margin + colWidth, y - 13, `${match.date || ''}  ${match.venue || ''}`, 9.5);
-  y -= 32;
-  label(margin, y, 'Competition / division'); value(margin, y - 13, match.competition || '');
-  label(margin + colWidth, y, 'Submitted by'); value(margin + colWidth, y - 13, `${settings.official || ''}  ·  ${settings.union || ''}`, 9.5);
-  y -= 30;
-
-  sectionHeader('Player');
-  fieldGrid([
-    ['Player', fields.playerName], ['Number', fields.playerNumber],
-    ['Team', fields.playerTeam], ['Position', fields.playerPosition],
-  ]);
-
-  sectionHeader('Incident');
-  fieldGrid([
-    ['Half', fields.half], ['Elapsed time', fields.elapsed],
-    [`Score at incident (${fields.playerTeam || 'player\u2019s team'} first)`, `${fields.scoreFor || ''} - ${fields.scoreAgainst || ''}`],
-    ['Final score', `${fields.finalFor || ''} - ${fields.finalAgainst || ''}`],
-    ['Proximity to incident (m)', fields.proximity], ['Ball position', fields.ballPosition],
-    ['Other players carded', fields.otherCarded], ['', fields.otherCarded === 'Yes' ? fields.otherCardedDetail : ''],
-  ]);
-
+  const s = Object.assign({}, settings);
+  const sections = [
+    { title: 'Player', rows: [
+      { full: ['Name', { v: [f.playerName, f.playerNumber ? '#' + f.playerNumber : ''].filter(Boolean).join('   '), strong: true }] },
+      ...pairs([['Team', f.playerTeam], ['Position', f.playerPosition]]) ] },
+    { title: 'Incident', rows: pairs([
+      ['Half', f.half], ['Elapsed time', f.elapsed],
+      [`Score at incident (${team} first)`, scoreText(f.scoreFor, f.scoreAgainst)], ['Final score', scoreText(f.finalFor, f.finalAgainst)],
+      ['Proximity (m)', f.proximity], ['Ball position', f.ballPosition],
+      ['Other players carded', f.otherCarded === 'Yes' ? { v: 'Yes' + (f.otherCardedDetail ? ' \u2014 ' + f.otherCardedDetail : ''), strong: true } : f.otherCarded]]) },
+  ];
+  if (isReferee) sections.push({ title: 'Prior discipline', rows: pairs([
+    ['Previous caution', f.priorCaution === 'Yes' ? { v: `Yes (${f.priorCautionType || ''})`, strong: true } : 'No'],
+    ['Warned earlier', strongYes(f.warnedEarlier)], ['Sin-binned earlier', strongYes(f.sinbinnedEarlier)]]) });
+  sections.push({ title: 'Law infringed', rows: [{ law: f.law }] });
+  const ctx = [{ full: ['Provocation observed', f.provocation] }];
   if (isReferee) {
-    sectionHeader('Prior discipline');
-    fieldGrid([
-      ['Previous caution', fields.priorCaution === 'Yes' ? `Yes (${fields.priorCautionType})` : 'No'],
-      ['Warned earlier', fields.warnedEarlier],
-      ['Sin-binned earlier', fields.sinbinnedEarlier], ['', ''],
-    ]);
-  }
-
-  sectionHeader('Law infringed');
-  wrappedBlock(fields.law, 9.5);
-
-  sectionHeader('Context');
-  label(margin, y, 'Provocation observed'); y -= 13;
-  wrappedBlock(fields.provocation || '—', 10);
-  if (isReferee) {
-    label(margin, y, "Player's reaction"); y -= 13;
-    wrappedBlock(fields.reaction || '—', 10);
-    label(margin, y, 'Injury details'); y -= 13;
-    wrappedBlock(fields.injury || '—', 10);
-    fieldGrid([['Based on AR report', fields.basedOnAr === 'Yes' ? `Yes (${fields.arName})` : 'No']]);
+    ctx.push({ full: ["Player's reaction", f.reaction] }, { full: ['Injury details', f.injury] },
+      { full: ['Based on AR report', f.basedOnAr === 'Yes' ? `Yes (${f.arName || ''})` : 'No'] });
   } else {
-    fieldGrid([['Referee also reporting', fields.refereeName || '—']]);
+    ctx.push({ full: ['Referee also reporting', f.refereeName] });
   }
-
-  sectionHeader('Incident description');
-  const narrativeText = (fields.location ? fields.location + ' — ' : '') + fields.narrative;
-  wrappedBlock(narrativeText, 10);
-
-  sectionHeader('Submission');
-  fieldGrid([['Timing', fields.timing], ['Video available', fields.video]]);
-  if (fields.video === 'Yes' && fields.videoLink) {
-    label(margin, y, 'Video link'); value(margin, y - 13, fields.videoLink, 9.5); y -= 26;
-  }
-  fieldGrid([
-    ['Submitted by', fields.subName], ['Signature', fields.subSignature],
-    ['Contact', fields.subContact], ['Date', fields.subDate],
-  ]);
-
-  page.drawText(`Generated ${new Date().toLocaleString()}`, { x: margin, y: 28, size: 7.5, font, color: gray });
-  return doc.save();
+  sections.push({ title: 'Context', rows: ctx });
+  sections.push({ title: 'Incident description', rows: [{ para: narrativeOf(f) }] });
+  sections.push({ title: 'Submission', rows: [
+    ...pairs([['Timing', f.timing], ['Video available', f.video]]), ...timingRows(f), ...videoRows(f),
+    ...pairs([['Submitted by', f.subName], ['Signature', f.subSignature], ['Contact', f.subContact], ['Date', f.subDate]])] });
+  REPORT_STYLE.red.sub = (isReferee ? "Referee's report" : "Assistant referee's report") + ' \u00b7 Rugby Canada';
+  return buildMinimalReportPdf('red', match, s, sections, opts);
 }
 
-async function buildBluePdf(fields, match, settings) {
-  const { PDFDocument, StandardFonts, rgb } = PDFLib;
-  const doc = await PDFDocument.create();
-  const page = doc.addPage([612, 792]);
-  const font = await doc.embedFont(StandardFonts.Helvetica);
-  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  const { width, height } = page.getSize();
-  const margin = 48;
-  const colWidth = (width - margin * 2) / 2;
-  const c = CARD_COLORS.blue;
-  const accent = rgb(c.r, c.g, c.b);
-  const gray = rgb(0.45, 0.45, 0.45);
-  const ink = rgb(0.1, 0.1, 0.1);
-  const line = rgb(0.87, 0.87, 0.87);
-
-  let y = height;
-  page.drawRectangle({ x: 0, y: height - 84, width, height: 84, color: accent });
-  page.drawText(c.label, { x: margin, y: height - 42, size: 19, font: bold, color: rgb(1, 1, 1) });
-  page.drawText(c.sub, { x: margin, y: height - 62, size: 10.5, font, color: rgb(1, 1, 1) });
-  y = height - 84 - 26;
-
-  function wrap(text, size, maxWidth, useFont) {
-    const words = (text || '').split(/\s+/).filter(Boolean);
-    const lines = [];
-    let cur = '';
-    for (const w of words) {
-      const test = cur ? cur + ' ' + w : w;
-      if (useFont.widthOfTextAtSize(test, size) > maxWidth && cur) { lines.push(cur); cur = w; }
-      else cur = test;
-    }
-    if (cur) lines.push(cur);
-    return lines.length ? lines : [''];
-  }
-  function label(x, yy, text) { page.drawText(String(text || '').toUpperCase(), { x, y: yy, size: 7.5, font: bold, color: gray }); }
-  function value(x, yy, text, size) { page.drawText(String(text || '—'), { x, y: yy, size: size || 10.5, font, color: ink }); }
-  function sectionHeader(title) {
-    y -= 6;
-    page.drawText(title.toUpperCase(), { x: margin, y, size: 9.5, font: bold, color: accent });
-    y -= 8;
-    page.drawLine({ start: { x: margin, y }, end: { x: width - margin, y }, thickness: 0.75, color: line });
-    y -= 18;
-  }
-  function fieldGrid(pairs) {
-    const rowH = 32;
-    const startY = y;
-    pairs.forEach((p, i) => {
-      const col = i % 2, rowIdx = Math.floor(i / 2);
-      const x = margin + col * colWidth;
-      const yy = startY - rowIdx * rowH;
-      label(x, yy, p[0]);
-      value(x, yy - 13, p[1]);
-    });
-    y = startY - Math.ceil(pairs.length / 2) * rowH - 4;
-  }
-  function wrappedBlock(text, size) {
-    const lines = wrap(text, size, width - margin * 2, font);
-    lines.forEach((ln, i) => value(margin, y - i * (size + 3.5), ln, size));
-    y -= lines.length * (size + 3.5) + 12;
-  }
-
-  label(margin, y, 'Fixture'); value(margin, y - 13, `${match.teamA} v ${match.teamB}`, 12);
-  label(margin + colWidth, y, 'Date / time'); value(margin + colWidth, y - 13, `${match.date || ''}  ${match.time || ''}`);
-  y -= 32;
-  label(margin, y, 'Competition'); value(margin, y - 13, match.competition || '');
-  label(margin + colWidth, y, 'Official'); value(margin + colWidth, y - 13, `${settings.official || ''}  ·  ${settings.union || ''}  ·  ${settings.phone || ''}`, 9.5);
-  y -= 30;
-
-  sectionHeader('Player');
-  fieldGrid([
-    ['Player', fields.playerName], ['Jersey #', fields.playerNumber],
-    ['Team', fields.playerTeam], ['Union', fields.playerUnion],
-  ]);
-
-  sectionHeader('Incident');
-  fieldGrid([
-    ['Period', fields.period], ['Elapsed time', fields.elapsed],
-    [`Score (${fields.playerTeam || 'player\u2019s team'} first)`, `${fields.scoreFor || ''} - ${fields.scoreAgainst || ''}`],
-    ['Initiated by', fields.initiator === 'Other' ? 'Other — ' + fields.initiatorOther : fields.initiator],
-  ]);
-
-  sectionHeader('Signs and symptoms observed');
-  wrappedBlock(fields.symptoms, 10);
-
-  sectionHeader('Incident description');
-  const narrativeText = (fields.location ? fields.location + ' — ' : '') + fields.narrative;
-  wrappedBlock(narrativeText, 10);
-
-  sectionHeader('Removal and return to play');
-  fieldGrid([
-    ['Removed immediately', fields.removed],
-    ['Returned to play this match', fields.returned + (fields.returned === 'Yes' ? '  (flagged)' : '')],
-  ]);
-
-  sectionHeader('Submission');
-  fieldGrid([['Timing', fields.timing], ['Video available', fields.video]]);
-  if (fields.video === 'Yes' && fields.videoLink) {
-    label(margin, y, 'Video link'); value(margin, y - 13, fields.videoLink, 9.5); y -= 26;
-  }
-
-  page.drawText(`Generated ${new Date().toLocaleString()}`, { x: margin, y: 28, size: 7.5, font, color: gray });
-  return doc.save();
+async function buildBluePdf(fields, match, settings, opts) {
+  const f = fields, team = f.playerTeam || 'player\u2019s team';
+  return buildMinimalReportPdf('blue', match, settings, [
+    { title: 'Player', rows: [
+      { full: ['Name', { v: [f.playerName, f.playerNumber ? '#' + f.playerNumber : ''].filter(Boolean).join('   '), strong: true }] },
+      ...pairs([['Team', f.playerTeam], ['Union', f.playerUnion]]) ] },
+    { title: 'Incident', rows: pairs([
+      ['Period', f.period], ['Elapsed time', f.elapsed],
+      [`Score (${team} first)`, scoreText(f.scoreFor, f.scoreAgainst)],
+      ['Initiated by', f.initiator === 'Other' ? 'Other \u2014 ' + (f.initiatorOther || '') : f.initiator]]) },
+    { title: 'Signs and symptoms observed', rows: [{ para: f.symptoms }] },
+    { title: 'Incident description', rows: [{ para: narrativeOf(f) }] },
+    { title: 'Removal and return to play', rows: pairs([
+      ['Removed immediately', f.removed],
+      ['Returned to play this match', f.returned === 'Yes' ? { v: 'Yes (flagged)', strong: true } : f.returned]]) },
+    { title: 'Submission', rows: [...pairs([['Timing', f.timing], ['Video available', f.video]]), ...timingRows(f), ...videoRows(f)] },
+  ], opts);
 }
 
 async function buildSeasonSummaryPdf() {
@@ -2778,9 +2678,11 @@ async function buildPdfForCurrentCard() {
   if (!c) return null;
   const match = DB.matches().find(m => m.id === c.matchId) || getCurrentMatch();
   const settings = DB.settings();
-  if (c.type === 'yellow') return buildYellowPdf(c.fields, match, settings);
-  if (c.type === 'red') return buildRedPdf(c.fields, match, settings, c.role);
-  if (c.type === 'blue') return buildBluePdf(c.fields, match, settings);
+  const same = DB.cards().filter(x => x.matchId === c.matchId && x.type === c.type);
+  const opts = { code: reportCode(c.type, match, Math.max(1, same.findIndex(x => x.id === c.id) + 1)) };
+  if (c.type === 'yellow') return buildYellowPdf(c.fields, match, settings, opts);
+  if (c.type === 'red') return buildRedPdf(c.fields, match, settings, c.role, opts);
+  if (c.type === 'blue') return buildBluePdf(c.fields, match, settings, opts);
   return null;
 }
 

@@ -3,7 +3,7 @@
 // else (including the CDN fonts/icons/pdf-lib script), so the app still opens
 // and can still build PDFs with no connection once it's been loaded once.
 
-const CACHE_NAME = 'card-reports-v3';
+const CACHE_NAME = 'card-reports-v4';
 const APP_SHELL = [
   './',
   './index.html',
